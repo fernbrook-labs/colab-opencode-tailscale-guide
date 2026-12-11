@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Colab + Tailscale + vLLM で OpenCode 用APIを作るまで</title>
+<style>
+  :root{
+    --bg:#f6f7fb; --card:#ffffff; --ink:#1c2333; --sub:#5b657a;
+    --accent:#2563eb; --accent2:#0e9f6e; --warn:#b45309; --warnbg:#fff7ed;
+    --ok:#067647; --okbg:#ecfdf3; --line:#dde3ee; --code:#0f172a;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;background:var(--bg);color:var(--ink);line-height:1.75;}
+  header{background:linear-gradient(135deg,#1e3a8a,#2563eb 55%,#0e9f6e);color:#fff;padding:44px 20px 36px;}
+  .wrap{max-width:920px;margin:0 auto;padding:0 20px;}
+  header h1{font-size:1.9rem;margin:0 0 8px;line-height:1.4;}
+  header p{margin:0;opacity:.92}
+  .meta{font-size:.85rem;opacity:.85;margin-top:14px}
+  main{padding:28px 20px 60px}
+  section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:26px 28px;margin:0 auto 22px;max-width:920px;box-shadow:0 1px 3px rgba(16,24,40,.05)}
+  h2{font-size:1.35rem;margin:0 0 14px;padding-bottom:8px;border-bottom:3px solid var(--accent);display:inline-block}
+  h3{font-size:1.08rem;margin:20px 0 8px;color:#1e3a8a}
+  p{margin:8px 0}
+  ul,ol{margin:8px 0 8px 1.2em;padding:0}
+  li{margin:4px 0}
+  code{background:#eef2ff;color:#3730a3;padding:1px 6px;border-radius:6px;font-family:Consolas,"Courier New",monospace;font-size:.92em}
+  pre{background:var(--code);color:#e2e8f0;border-radius:10px;padding:16px 18px;overflow-x:auto;font-size:.86rem;line-height:1.6}
+  pre code{background:none;color:inherit;padding:0}
+  table{border-collapse:collapse;width:100%;margin:12px 0;font-size:.95rem}
+  th,td{border:1px solid var(--line);padding:9px 12px;text-align:left;vertical-align:top}
+  th{background:#eff6ff}
+  .callout{border-radius:12px;padding:16px 18px;margin:16px 0;font-size:.96rem}
+  .ok{background:var(--okbg);border:1px solid #a6f4c5}
+  .warn{background:var(--warnbg);border:1px solid #fed7aa}
+  .ng{background:#fef2f2;border:1px solid #fecaca}
+  .callout strong{display:block;margin-bottom:4px}
+  .arch{display:flex;flex-wrap:wrap;align-items:stretch;gap:10px;margin:16px 0}
+  .box{flex:1 1 180px;border:2px solid var(--accent);border-radius:12px;padding:14px;text-align:center;background:#eff6ff;min-width:160px}
+  .box.green{border-color:var(--accent2);background:#ecfdf3}
+  .box.gray{border-color:#94a3b8;background:#f8fafc}
+  .box h4{margin:0 0 6px;font-size:1rem}
+  .box p{margin:0;font-size:.85rem;color:var(--sub)}
+  .arrow{display:flex;align-items:center;justify-content:center;font-size:1.4rem;color:var(--accent);flex:0 0 34px}
+  .small{font-size:.88rem;color:var(--sub)}
+  .steps{counter-reset:step;list-style:none;margin-left:0}
+  .steps>li{counter-increment:step;position:relative;padding-left:44px;margin:14px 0}
+  .steps>li::before{content:counter(step);position:absolute;left:0;top:2px;width:32px;height:32px;border-radius:50%;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700}
+  .tag{display:inline-block;background:#e0e7ff;color:#3730a3;border-radius:999px;padding:1px 10px;font-size:.8rem;font-weight:600;margin-right:6px}
+  .tag.g{background:#d1fae5;color:#065f46}
+  .tag.o{background:#ffedd5;color:#9a3412}
+  footer{max-width:920px;margin:0 auto;padding:0 20px 40px;color:var(--sub);font-size:.85rem}
+  @media(max-width:640px){ .arrow{transform:rotate(90deg);flex-basis:100%} section{padding:20px 16px} header h1{font-size:1.45rem} }
+  @media print{ body{background:#fff} section{box-shadow:none;break-inside:avoid} header{-webkit-print-color-adjust:exact;print-color-adjust:exact} }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>Colab + Tailscale + vLLM で<br>OpenCode 用のAI API を立てるまで</h1>
+    <p>Google Colab のGPUでオープンウェイトモデルを動かし、インターネットに公開せずに、手元のOpenCodeからモデルとして呼び出す構成の記録です。</p>
+    <div class="meta">作成日: 2026年12月11日 / 対象: OpenCode（v1系）を使う人、Colabの有料GPUを使える人 / 前提知識: 基本的なターミナル操作</div>
+  </div>
+</header>
+<main>
+
+<section>
+  <h2>概要（結論）</h2>
+  <div class="arch">
+    <div class="box"><h4>あなたのPC</h4><p>OpenCode<br>Tailscale ログイン済み</p></div>
+    <div class="arrow">⇄</div>
+    <div class="box green"><h4>Tailscale プライベート網</h4><p>WireGuard暗号化<br>tailnet内のみ到達可能</p></div>
+    <div class="arrow">⇄</div>
+    <div class="box"><h4>Colab VM</h4><p>Tailscale Serve（tailnet限定）<br>↓<br>vLLM（127.0.0.1:8000）<br>Qwen4-35B-A3B-FP8</p></div>
+  </div>
+  <div class="callout ok"><strong>できたこと</strong>
+    OpenCodeのモデル一覧に「Colab Qwen4 35B FP8 (A100-80GB)」が現れ、ファイル作成・テスト実行のような実装タスクをColab側のGPUで処理できます（APIキー必須、インターネット非公開）。
+  </div>
+  <div class="callout warn"><strong>正直な注意点</strong>
+    A100の割り当ては抽選的で、40GB版が当たることも80GB版が当たることもあります。今回は80GB版でQwen4 FP8を、40GB版ではQwen3-Coder-30B AWQを動かしています。またVM自体は一時的なので、起動のたびにセル1〜7の再実行（約10分）が必要です。
+  </div>
+</section>
+
+<section>
+  <h2>なぜこの構成にしたのか</h2>
+  <table>
+    <tr><th>要件</th><th>この構成での実現方法</th></tr>
+    <tr><td>インターネットにAPIを公開しない</td><td>Colabには公開IPがないため、Tailscale Serveでtailnet内のみに公開（Funnelは使わない）。vLLM自体は <code>127.0.0.1</code> バインド。</td></tr>
+    <tr><td>第三者にGPUを使われない</td><td>tailnet内デバイスのみ到達可能＋vLLMのAPIキー必須（二重の防御）。</td></tr>
+    <tr><td>OpenCodeから普通のモデルとして使いたい</td><td>OpenAI互換API（<code>/v1/chat/completions</code>、tool calling対応）をOpenCodeのカスタムプロバイダとして登録。</td></tr>
+    <tr><td>コストを抑える</td><td>従量課金のAPIではなくColabのコンピューティングユニットで運用。使わない時間は切断して消費を止める。</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>必要なもの</h2>
+  <ul>
+    <li><strong>Googleアカウント</strong>（ColabでGPUランタイムが使えること。プランや地域によってGPUの空き状況は変わります）</li>
+    <li><strong>Tailscaleアカウント</strong>（PCにインストールしてログイン済みであること）</li>
+    <li><strong>OpenCode</strong>（v1系のカスタムプロバイダ設定に対応したもの）</li>
+    <li>Colab用ノートブック一式（このHTMLと一緒に配布される <code>colab-tailscale-vllm.ipynb</code> ほか）</li>
+  </ul>
+  <p class="small">モデルは2種類を切り替え可能です。80GB版GPUが当たったセッションでは Qwen4-35B-A3B-FP8（8bit）、40GB版では Qwen3-Coder-30B-A3B AWQ を使います。起動時に <code>nvidia-smi</code> でVRAMを確認してください。</p>
+</section>
+
+<section>
+  <h2>構築手順</h2>
+  <ol class="steps">
+    <li><strong>Tailscaleの認証キーを発行する</strong><br>
+      Tailscale管理画面の Settings &gt; Keys で「Generate auth key」。Colab側は毎回新しいVMになるため、<span class="tag">Reusable</span><span class="tag g">Ephemeral</span> を推奨します。キーは秘密情報として扱い、チャットやGitには貼りません。</li>
+    <li><strong>APIキーを生成する</strong><br>
+      自分のPCのPowerShellでランダムな64文字を作り、クリップボードに入れます。
+      <pre><code>$llmKey = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLower()
+$llmKey | Set-Clipboard
+$llmKey.Length   # 64と表示されればOK</code></pre>
+      <span class="small">※生成直後にスクリーンショットを撮るとクリップボードが画像に置き換わり、貼り付けに失敗します。生成→貼り付けまで一気に行ってください。</span></li>
+    <li><strong>Colabでノートブックを開き、Secretsを登録する</strong><br>
+      ノートブックをアップロードして開き、左メニューの鍵アイコン（シークレット）から以下を登録します。登録したら <strong>「ノートブックからのアクセス」スイッチがON</strong> になっていることも確認してください（OFFだとコードから読めません）。
+      <ul>
+        <li><code>TS_AUTHKEY</code> … 手順1のキー</li>
+        <li><code>LLM_API_KEY</code> … 手順2のキー</li>
+      </ul></li>
+    <li><strong>ランタイム種別を A100（ハイメモリ）にして接続する</strong><br>
+      メニュー「ランタイム &gt; ランタイムのタイプを変更」で A100 とハイメモリを選択して保存し、再接続します。<br>
+      <span class="small">※「ハイメモリ」はシステムRAM側の形状で、GPUのVRAM（40GB版／80GB版）の当たり外れは選択できません。割当てに失敗してT4/L4にフォールバックすることもあります。その場合は時間をおいて再試行してください。</span></li>
+    <li><strong>セル1〜7を順に実行する</strong><br>
+      1: 設定とGPU確認 ／ 2: Tailscale導入 ／ 3: tailnet参加 ／ 4: Serve公開 ／ 5: vLLM導入 ／ 6: モデルサーバー起動 ／ 7: 起動確認（baseURL表示）<br>
+      <span class="small">※Qwen4 FP8を使う場合は、セル1の <code>MODEL</code> と <code>TOOL_CALL_PARSER</code>、セル6の起動オプションを下記の「Qwen4 FP8時の変更点」に置き換えてください。vLLMは安定版0.35.0ではQwen4未対応のため、nightly版ホイールが必要です（手順の注記参照）。</span></li>
+    <li><strong>OpenCodeへ登録する</strong><br>
+      <code>opencode.json</code> の <code>provider</code> 配下にサンプル（<code>opencode.colab.example.json</code>）をマージし、<code>baseURL</code> と <code>apiKey</code> を差し替えてOpenCodeを再起動。<code>/models</code> でColabモデルを選択します。</li>
+  </ol>
+
+  <h3>セル1（設定）の要点</h3>
+  <pre><code># Qwen4-35B-A3B FP8 の場合
+MODEL = "Qwen/Qwen4-35B-A3B-FP8"
+MAX_MODEL_LEN = 65536
+TOOL_CALL_PARSER = "qwen4"
+
+# Qwen3-Coder-30B AWQ の場合（40GB版GPU用）
+# MODEL = "nm-testing/Qwen3-Coder-30B-A3B-Instruct-W4A16-awq"
+# TOOL_CALL_PARSER = "qwen3_xml"</code></pre>
+
+  <h3>セル6（vLLM起動）の要点</h3>
+  <pre><code>vllm serve Qwen/Qwen4-35B-A3B-FP8 \
+  --host 127.0.0.1 --port 8000 \
+  --api-key *** \
+  --max-model-len 65536 --gpu-memory-utilization 0.92 \
+  --enable-auto-tool-choice --tool-call-parser qwen4 \
+  --trust-remote-code --language-model-only --reasoning-parser qwen4</code></pre>
+  <p class="small">理由：Qwen4はマルチモーダルモデルで、安定版vLLMではプロセッサ読み込みやlinear-attention層で失敗するため、nightly版＋上記フラグが必要です。<code>--trust-remote-code</code> は公式リポジトリのコードを実行する点にご注意ください。</p>
+
+  <h3>vLLM nightly版の導入（Qwen4用）</h3>
+  <p>安定版（0.35.0）にはQwen4のアーキテクチャと <code>qwen4</code> パーサーが入っていないため、nightlyホイールを直接指定して入れます（<code>--pre</code> だけでは安定版が選ばれてしまうため、ホイールURLを直接指定するのが確実です）。</p>
+  <pre><code>pip install -U "https://wheels.vllm.ai/81444e56e051fa540c533d01841c09a9f826c3c0/vllm-0.35.0rc1.dev833%2Bg81444e56e-cp38-abi3-manylinux_2_28_x86_64.whl"</code></pre>
+  <p class="small">※ホイールの提供状況は変わる可能性があります。導入できない場合は、Qwen3-Coder-30B AWQ（安定版で動作確認済み）に切り替えてください。</p>
+</section>
+
+<section>
+  <h2>OpenCode側の設定例</h2>
+  <pre><code>{
+  "provider": {
+    "colab": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Colab Qwen4 (Tailscale)",
+      "options": {
+        "baseURL": "http://100.x.x.x:8000/v1",
+        "apiKey": "CHANGE_ME_TO_LLM_API_KEY",
+        "timeout": false,
+        "headerTimeout": false,
+        "chunkTimeout": false
+      },
+      "models": {
+        "Qwen/Qwen4-35B-A3B-FP8": {
+          "name": "Colab Qwen4 35B FP8 (A100-80GB)",
+          "tool_call": true,
+          "limit": { "context": 65536, "output": 8192 }
+        }
+      }
+    }
+  }
+}</code></pre>
+  <p class="small">タイムアウトを無効化しているのは、Colabの推論が初回応答まで遅いためです。既存の <code>opencode.json</code> には上書きせず、マージしてください（バックアップも推奨）。</p>
+</section>
+
+<section>
+  <h2>動作確認でやったこと</h2>
+  <table>
+    <tr><th>確認項目</th><th>方法</th><th>結果</th></tr>
+    <tr><td>サーバー起動</td><td>セル7のhealthチェック（PC側からtailnet経由でも確認）</td><td>HTTP 200（起動まで約11分）</td></tr>
+    <tr><td>モデル一覧取得</td><td><code>GET /v1/models</code></td><td>Qwen4-35B-A3B-FP8 を取得</td></tr>
+    <tr><td>通常チャット</td><td>「Reply with exactly: OK」</td><td>OK と返答</td></tr>
+    <tr><td>ツール呼び出し</td><td>天気取得ツールを指定して質問</td><td><code>get_weather {"location":"Tokyo",...}</code> を正常にパース</td></tr>
+    <tr><td>実装タスク</td><td>フォルダ作成＋コード＋テスト作成＋pytest実行を依頼（Qwen3-Coder版で実施）</td><td>全テスト合格まで自走</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>運用（起動・終了・注意）</h2>
+  <h3>起動のたびにやること</h3>
+  <ol>
+    <li>Colabでノートブックを開き、種別が「A100 ハイメモリ」か確認（フォールバックで別種別に変わっていることがあります）</li>
+    <li>接続し、セル1〜7を順に実行（インストールとDL込みで約10分）</li>
+    <li>PC側で <code>get-colab-baseurl.ps1</code> を実行し、新しいtailnet IPを確認</li>
+    <li>IPが前回と違えば <code>opencode.json</code> の <code>baseURL</code> を更新し、OpenCodeを再起動</li>
+  </ol>
+  <h3>終了</h3>
+  <p>セル8を実行するか、「ランタイム &gt; ランタイムを接続解除して削除」で切断します。接続したまま放置するとコンピューティングユニット（CU）が消費され続けます。</p>
+  <h3>コストの目安（実測例）</h3>
+  <p>あるセッションでは、構築とテストを含む約21分間で **2.45 CU** を消費しました（残高の差分で実測）。GPUの種類と形状でレートは変わります。残高はColabのサブスクリプション画面で確認できます。</p>
+  <div class="callout warn"><strong>セキュリティ上の注意</strong>
+    <ul style="margin-top:6px">
+      <li>APIキーはtailnet内専用とはいえ、チャットやGitに貼らないでください。漏れたらColab Secrets側で再発行してください。</li>
+      <li>OpenCodeはコードをコンテキストとしてColabに送ります。顧客の秘密情報や認証情報を含むコードは流さないでください。</li>
+      <li><code>--trust-remote-code</code> はモデルリポジトリのコードを実行します。公式リポジトリの利用を前提にしてください。</li>
+      <li>ColabのVMは一時的です。「常時稼働サーバー」用途には向かず、長時間の接続はプランの条件にも左右されます。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>ハマりどころ集</h2>
+  <table>
+    <tr><th>症状</th><th>原因と対処</th></tr>
+    <tr><td>A100が割り当てられない（フォールバックする）</td><td>空き状況次第です。時間をおいて再試行してください。失敗した試行ではVMが立たないため、基本的にはCUも消費しません。</td></tr>
+    <tr><td>当たるA100が40GB版で、FP8モデルが入らない</td><td>VRAMを確認し、40GB版ではQwen3-Coder-30B AWQに切り替えてください。</td></tr>
+    <tr><td>vLLMが「invalid tool call parser」やアーキテクチャ未対応で落ちる</td><td>Qwen4は安定版vLLM未対応です。nightly版ホイールと <code>qwen4</code> パーサー、<code>--language-model-only</code> 等のフラグが必要です（上記参照）。</td></tr>
+    <tr><td>Secretsを `userdata.get` で読めない</td><td>シークレットの「ノートブックからのアクセス」スイッチがOFFになっていることがあります。ONにしてください。</td></tr>
+    <tr><td>Ctrl+Vで貼り付かない</td><td>スクリーンショット撮影後にクリップボードが画像に置き換わっている可能性があります。再生成してすぐ貼り付けてください。</td></tr>
+    <tr><td>モデルを選んでもエラーになる</td><td>OpenCodeのモデルIDとサーバーの配信モデル名が一致しているか、<code>baseURL</code> のIPが現在のセッションのものか確認してください。</td></tr>
+    <tr><td>ホスト名が <code>colab-gpu-1</code> のように変わる</td><td>前回のEphemeralノードがtailnetに残っているためです。問題ありません。IPで接続します。</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>成果物とファイル</h2>
+  <table>
+    <tr><th>ファイル</th><th>内容</th></tr>
+    <tr><td><code>colab-tailscale-vllm.ipynb</code></td><td>Colab用ノートブック本体（Qwen3-Coder版。Qwen4版への書き換え手順は本書の「構築手順」参照）</td></tr>
+    <tr><td><code>get-colab-baseurl.ps1</code></td><td>PC側でColabノードを探してbaseURLを表示・疎通確認するスクリプト</td></tr>
+    <tr><td><code>opencode.colab.example.json</code></td><td>OpenCode設定へのマージ用サンプル</td></tr>
+    <tr><td><code>README.md</code></td><td>手順のテキスト版</td></tr>
+    <tr><td>（このHTML）</td><td>共有用のまとめ</td></tr>
+  </table>
+  <p class="small">Googleドライブ上のノートブックが最新版です（セル1の設定と起動フラグをQwen4用に編集済み）。ローカル同梱の <code>.ipynb</code> は旧Qwen3版なので、使う場合は本書の変更点を反映してください。</p>
+</section>
+
+</main>
+<footer>
+  <p>作成: 2026年12月11日 / 本書の情報は作成時点の実測に基づきます。ColabのGPU割当て、vLLMやモデルの提供状況は時間とともに変わる可能性があります。最新の情報は公式ドキュメントでご確認ください。</p>
+</footer>
+</body>
+</html>
